@@ -264,6 +264,38 @@ XT912 it is gated on the stock firmware being rootable, which we will not know u
 
 ---
 
+## 6a. Dual-Boot Deployment Model (adopted 2026-12-30)
+
+The phone is **not** formatted and stock firmware is **not** overwritten. Origin OS
+runs as the second system, exactly the model Safestrap proved on this hardware in 2012:
+
+```
+Power on → stock signed boot.img / stock kernel (untouched, verified by bootloader)
+  → hijacked init (2nd-init, from a root shell on stock)
+      ├─ Stock slot:   normal Android boot (default fallback)
+      └─ Origin slot:  kexec → Origin Linux kernel → Origin init → Origin Shell/UI
+                       (kernel + initramfs + rootfs stored as files/data partition)
+```
+
+- **Why this is the only shape that works here:** the bootloader verifies Motorola's
+  signature on `boot.img`; a replaced/formatted boot partition will simply refuse to
+  boot. 2nd-init runs from rooted stock and `kexec`s our unsigned kernel in RAM —
+  nothing on the protected partitions changes, and a failed Origin boot is recovered
+  by rebooting into stock.
+- **Boot selection:** a hijack script checks a flag/volume key early; default = stock
+  with a short timeout window to choose Origin. (Safestrap used an on-screen boot
+  menu; ours can start simpler — a flag file set from the Origin Shell or via ADB.)
+- **Storage:** Origin slot lives in its own directory/partition area on internal
+  storage (kernel+initramfs+rootfs as files, a few hundred MB for v1). Stock
+  `/system` and `/data` are never written by the Origin side.
+- **Prerequisite (unchanged):** root on the *current* stock build. The phone was
+  factory-reset via recovery on 2026-12-29 (lock screen cleared; MOT-volume contents
+  backed up host-side to `device-backup/MOT`, 2,362 files / 192 MB). Exact Android/
+  kernel build still to be captured over ADB once USB debugging is enabled.
+- This supersedes the "replace the OS" reading of Phase 3; all other phases stand.
+
+---
+
 ## 7. Safety Rules in Effect
 
 - No bootloader unlock, partition erase, firmware flash, or boot-partition modification
