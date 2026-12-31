@@ -16,10 +16,28 @@ Date: 2026-12-29
 | Second volume | 2 GB FAT (Drive E:) — contents are unrelated legacy card files (Nokia-era), treat as **do not touch** until its origin is confirmed | `Get-ChildItem E:\` |
 | Host-visible MOT contents | 2011–2012 era folders (`Android/`, `DCIM/`, `VCast/`, `bug2go/`) | read-only listing only |
 
-**Not yet known (because the phone is not in ADB mode):** exact firmware version currently flashed,
-Android version on device, kernel version, whether USB debugging was ever enabled, battery health,
-and bootloader state. These require either (a) booting the phone to stock Android and enabling
-USB debugging, or (b) AP Fastboot mode. Neither was attempted in this phase.
+**Verified 2026-12-30 over ADB** (after owner factory-reset via recovery — lock screen cleared,
+no password needed on Android 2.3.5, pre-FRP era; MOT volume backed up host-side first:
+`device-backup/MOT`, 2,362 files / 192 MB):
+
+| Item | Verified value |
+|---|---|
+| Android | **2.3.5 Gingerbread** (API 10) |
+| Build | `6.5.1-73_DHD-11_M1-2` (dated 2011-11-30) |
+| Fingerprint | `verizon/spyder_vzw/cdma_spyder:2.3.5/6.5.1-73_DHD-11_M1-2/111130:user/release-keys` |
+| Device codename | `cdma_spyder`, board platform `omap4` |
+| Kernel | **2.6.35.7-ge88eaad** SMP PREEMPT (gcc 4.4.3) |
+| CPU | ARMv7 rev 3 (Cortex-A9), NEON/VFPv3 — matches OMAP4430 |
+| ADB shell | uid=2000(shell), not root; `/dev/block/mmcblk1p14` (boot) read = permission denied → full partition dump requires root |
+| Partitions (mmcblk1, 15.5 GB) | p14 **boot 8 MB**, p15 recovery 9 MB, p20 system 640 MB, p21 cache 1 GB, p23 webtop 1.3 GB, p24 **userdata 3 GB (~2 GB free)**, p25 **emstorage 8 GB** (the `/sdcard` `MOT` volume), p7 pds 4 MB, p16 cdrom 212 MB |
+| Mounts | `/system` ext3 ro, `/data` ext3 rw, `/osh` (webtop) ext3 |
+
+Consequences: (1) 2.3.5 is the most rootable XT912 build — Gingerbread-era exploits
+(zergRush/Motofail class) target exactly this; (2) no FRP, no verified boot — the
+2nd-init/kexec dual-boot route (§6a) is fully applicable; (3) Origin slot files can be
+adb-pushed to `emstorage` (8 GB) without root; only the kexec/hijack step needs root.
+Still unknown: bootloader lock state in fastboot terms (presumed locked, stock behaviour),
+battery health.
 
 ### Hardware specification (published XT912 specifications)
 
@@ -249,11 +267,11 @@ XT912 it is gated on the stock firmware being rootable, which we will not know u
 
 ## 6. Open Questions / Unknowns (not fabricated)
 
-1. **Current firmware build on the device** — unknown until stock boot + ADB. Rootability
-   (hence the entire Phase 3 route) hinges on this.
-2. **Device physical condition** — battery state, whether it boots stock at all, after
-   ~14 years. MOT volume timestamps (2011–2012 content, volume touched 2026-07-12)
-   suggest it has been powered recently, but booting is unverified.
+1. **Current firmware build** — RESOLVED 2026-12-30: Android 2.3.5, build
+   `6.5.1-73_DHD-11_M1-2`. Rootability via Gingerbread-era exploits is expected but
+   not yet demonstrated; that test is itself the next approval-gated decision.
+2. **Device condition** — PARTIALLY RESOLVED: boots stock Android 2.3.5 and serves
+   ADB after factory reset. Long-run battery/storage health still unproven.
 3. **Mainline vs Motorola-tree kernel starting point** — to be decided in Phase 2 by
    attempting both builds; Motorola's tree has the board code, mainline has the future.
 4. **Modem IPC feasibility** — genuinely unknown; treated as a research spike, not a
