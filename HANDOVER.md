@@ -64,6 +64,8 @@ Repo: `C:\Users\smile\origin-os-xt912\`, git log:
   scoring, architecture, phased plan, safety rules)
 - `80e8261` Dual-boot deployment model adopted (§6a of roadmap)
 - `5237209` Phase 0 verified fingerprint over ADB (§1 of roadmap)
+- `8deb326` Handover doc: full state, toolchain saga, next steps for fresh agent
+Public GitHub remote: **https://github.com/boblio-max/origin-os-xt912** (PUBLIC, branch `master`).
 Read `ORIGIN_OS_ROADMAP.md` first — it is the detailed design doc. This HANDOVER is the
 session-state supplement.
 
@@ -195,7 +197,12 @@ Working recipe (all present on disk, reuse — don't re-download):
 
 ## 6. ENVIRONMENT / REPO STATE
 
-- Working repo: `C:\Users\smile\origin-os-xt912\` (own git repo; commits in §3.1).
+- Working repo (original laptop): `C:\Users\smile\origin-os-xt912\` (commits in §3.1).
+  **Public clone URL for any fresh laptop:**
+  `git clone https://github.com/boblio-max/origin-os-xt912.git`
+  Only source, docs, headers and the 20 KB working exploit binary are tracked;
+  `.gitignore` excludes `device-backup/`, `tools/ndk10/`, `tools/zig-cache/`, `tools/tmp/`
+  and the failed/superseded exploit binaries.
   Key paths: `ORIGIN_OS_ROADMAP.md` (design), `HANDOVER.md` (this file),
   `tools\root-gb\` (exploit sources+binaries+headers), `tools\ndk10\`, `tools\tmp\`,
   `tools\zig-cache\`, `device-backup\MOT\`, `device-backup\partitions\`, `src\`+`docs\`
@@ -229,3 +236,269 @@ Working recipe (all present on disk, reuse — don't re-download):
 "Reconnect the phone (power on, USB debugging is already on). I'll confirm root, snapshot
 the stock partitions, then we build the kernel + Debian rootfs for dual-boot. Stock
 Android stays untouched and bootable throughout."
+
+---
+
+# APPENDIX A — FRESH LAPTOP SETUP (from zero, Windows)
+
+This is the exact sequence to reproduce the current state on a different PC. Nothing from
+the original `C:\Users\smile` machine is required except the public git repo and the phone.
+
+1. **Clone the public repo** (choose a short path without spaces; ≥15 GB free on the drive):
+   ```powershell
+   git clone https://github.com/boblio-max/origin-os-xt912.git "$env:USERPROFILE\origin-os-xt912"
+   cd "$env:USERPROFILE\origin-os-xt912"
+   ```
+   The working `tools\root-gb\zergRush-gb` (20,528-byte ARM ELF) is **already committed** —
+   you can push and run it without rebuilding. Rebuild only if you modify the source.
+
+2. **Install ADB / platform-tools** (small, zero admin needed):
+   ```powershell
+   Invoke-WebRequest "https://dl.google.com/android/repository/platform-tools-latest-windows.zip" -OutFile "$env:TEMP\pt.zip"
+   Expand-Archive "$env:TEMP\pt.zip" "$env:USERPROFILE\platform-tools" -Force
+   $env:PATH = "$env:USERPROFILE\platform-tools;$env:PATH"
+   adb version
+   ```
+   Add `$env:USERPROFILE\platform-tools` to your user PATH permanently if desired.
+
+3. **Windows Defender exclusions (UAC prompt — click Yes).** Without these, Defender
+   quarantines exploit object files mid-compile with "Operation did not complete successfully
+   because the file contains a virus or potentially unwanted software":
+   ```powershell
+   $repo = "$env:USERPROFILE\origin-os-xt912"
+   $cmd = "Add-MpPreference -ExclusionPath '$repo\tools'; Add-MpPreference -ExclusionPath '$env:TEMP\zig'; Add-MpPreference -ExclusionPath '$env:TEMP\ndk'"
+   Start-Process powershell -Verb RunAs -ArgumentList "-NoProfile","-Command",$cmd -Wait
+   ```
+   Verify with elevated `Get-MpPreference | Select-Object -ExpandProperty ExclusionPath`.
+   If you use Zig, also set `$env:ZIG_GLOBAL_CACHE_DIR="$repo\tools\zig-cache"` (Zig's
+   default cache under `%LOCALAPPDATA%\zig\tmp` is NOT covered by the exclusion).
+
+4. **Reconnect phone and verify ADB:**
+   ```powershell
+   adb devices -l
+   adb shell "getprop ro.build.fingerprint"
+   ```
+   Expect `verizon/spyder_vzw/cdma_spyder:2.3.5/6.5.1-73_DHD-11_M1-2/111130:user/release-keys`.
+   If empty: power on the phone; USB debugging is already enabled on stock (Settings →
+   Applications → Development → USB debugging). Use a data-capable USB cable. On first
+   connection the phone may pop up "Allow USB debugging" — accept (check "Always allow").
+   USB VID_22B8 PID 4317 = ADB composite, PID 4318/4316 = mass storage (MOT).
+
+5. **Only if you need to rebuild zergRush — selective NDK r10e extraction** (avoids the
+   2.8 GB full extract that filled C: on the original laptop; ~1.2 GB instead):
+   ```powershell
+   Invoke-WebRequest "https://dl.google.com/android/repository/android-ndk-r10e-windows-x86_64.zip" -OutFile "$env:TEMP\ndk10.zip"
+   python -c "
+   import zipfile, os
+   z = zipfile.ZipFile(os.environ['TEMP'] + r'\ndk10.zip')
+   keep = ('android-ndk-r10e/toolchains/arm-linux-androideabi-4.9/',
+           'android-ndk-r10e/platforms/android-9/arch-arm/')
+   dest = os.path.join(os.environ['USERPROFILE'], 'origin-os-xt912', 'tools', 'ndk10')
+   for m in z.infolist():
+       if m.filename.startswith(keep):
+           z.extract(m, dest)
+   print('selective extract done')
+   "
+   Remove-Item "$env:TEMP\ndk10.zip" -Force
+   ```
+   Then build with the exact API-9 sysroot (this is the ONLY combination proven to run on
+   Gingerbread's Bionic libc):
+   ```powershell
+   $repo = "$env:USERPROFILE\origin-os-xt912"
+   $env:TMP="$repo\tools\tmp"; $env:TEMP=$env:TMP; New-Item -ItemType Directory -Force $env:TMP | Out-Null
+   $gcc="$repo\tools\ndk10\android-ndk-r10e\toolchains\arm-linux-androideabi-4.9\prebuilt\windows-x86_64\bin\arm-linux-androideabi-gcc.exe"
+   $sys="$repo\tools\ndk10\android-ndk-r10e\platforms\android-9\arch-arm"
+   & $gcc --sysroot="$sys" -I "$repo\tools\root-gb\aosp-include" -O2 `
+       -o "$repo\tools\root-gb\zergRush-gb" "$repo\tools\root-gb\zergRush-ours.c" -ldl
+   Get-FileHash "$repo\tools\root-gb\zergRush-gb" -Algorithm SHA256
+   ```
+   Expected output size 20,528 bytes (hash may vary with timestamps/toolchain install path).
+   Do NOT retry rageagainstthecage, Zig-musl static zergRush, or NDK r26 Bionic — see §4.
+
+---
+
+# APPENDIX B — GITHUB COLLABORATION / PULL REQUEST WORKFLOW
+
+- **Public repo (owner `boblio-max`):** https://github.com/boblio-max/origin-os-xt912
+- **Default branch:** `master` (protected by workflow, not by force-push).
+- **Rule:** the fresh agent works on a feature branch and submits a **pull request**; it
+  never pushes directly to `master` and never force-pushes. Owner reviews and merges.
+- GitHub CLI `gh` is optional but recommended; HTTPS git credentials work too.
+
+**Fresh agent's branch → PR sequence:**
+```powershell
+cd "$env:USERPROFILE\origin-os-xt912"
+git checkout master
+git pull --ff-only origin master
+git checkout -b agent/<short-task-name>        # e.g. agent/confirm-root-and-snapshot
+
+# ... do work, then:
+git status --short
+git diff --stat
+git add <specific files>
+git -c user.name="Origin OS Agent" -c user.email="origin-os@localhost" `
+    commit -m "<imperative summary of what changed and how verified>"
+git push -u origin agent/<short-task-name>
+gh pr create --base master --head agent/<short-task-name> `
+    --title "<short title>" --body "<see PR template below>"
+```
+
+**PR body template (fill every field):**
+```
+## What changed
+- <files + purpose>
+
+## Verification (commands + actual output)
+- <exact commands run and the observed result; "should work" is not evidence>
+
+## Device safety
+- [ ] No format / erase / unlock / flash performed
+- [ ] Stock partitions (p14 boot, p15 recovery, p20 system) untouched or snapshotted first
+- [ ] Any destructive/approval-gated step was presented to the owner and approved verbatim
+
+## Artifacts
+- <new binaries with SHA256, or "none">
+```
+
+**Owner's review + merge:**
+```powershell
+gh pr list
+gh pr diff <N>
+gh pr checks <N>                 # if any CI is added later
+gh pr merge <N> --merge          # after reading the PR and verifying on the phone
+```
+If `gh` is unavailable: open `https://github.com/boblio-max/origin-os-xt912/pulls`,
+or `git fetch origin && git checkout <branch> && git diff master...<branch>` locally.
+
+**Account rule:** always use `boblio-max`, never the `storefrontweb` agency account.
+Check active account with `gh auth status` before creating repos/PRs.
+
+---
+
+# APPENDIX C — VERBATIM COMMAND PLAYBOOK (next session)
+
+All paths below assume `$repo = "$env:USERPROFILE\origin-os-xt912"` on a fresh laptop (or
+`C:\Users\smile\origin-os-xt912` on the original one).
+
+**C.1 Recon / device health**
+```powershell
+adb devices -l
+adb shell "getprop ro.build.fingerprint; getprop ro.kernel.version; cat /sys/class/power_supply/battery/capacity"
+adb shell "cat /proc/partitions; mount"
+```
+
+**C.2 Push + run root exploit (idempotent)**
+```powershell
+adb push "$repo\tools\root-gb\zergRush-gb" /data/local/tmp/zergRush
+adb shell "chmod 755 /data/local/tmp/zergRush"
+adb shell "/data/local/tmp/zergRush"
+```
+Look for `[+] Rush did it ! It's a GG, man !` and
+`[+] Killing ADB and restarting as root... enjoy!`. ADB will drop — wait ~10 s.
+Then verify with **separate simple calls** (compound quoted chains have returned empty):
+```powershell
+adb devices -l
+adb shell "ls -l /data/local/tmp/boomsh"
+adb shell "/data/local/tmp/boomsh -c id"     # expect uid=0(root) gid=0(root)
+```
+If `boomsh -c id` returns empty or `boomsh` lacks setuid bits, re-run the exploit and
+retry immediately. Root is volatile (in-memory vold crash + setuid helper), so expect to
+re-run it after a reboot until persistent `su` is installed (§5.3, approval-gated).
+
+**C.3 Read-only stock partition snapshot (before ANY persistent modification)**
+Do this from the root shell; sizes: p14 = 8 MB, p15 = 9 MB, p20 = 640 MB, p16 = 212 MB.
+```powershell
+adb shell "/data/local/tmp/boomsh -c 'mkdir -p /sdcard/origin-snap'"
+adb shell "/data/local/tmp/boomsh -c 'dd if=/dev/block/mmcblk1p14 of=/sdcard/origin-snap/boot.img'"
+adb shell "/data/local/tmp/boomsh -c 'dd if=/dev/block/mmcblk1p15 of=/sdcard/origin-snap/recovery.img'"
+adb shell "/data/local/tmp/boomsh -c 'dd if=/dev/block/mmcblk1p20 of=/sdcard/origin-snap/system.img'"
+adb shell "ls -l /sdcard/origin-snap"
+New-Item -ItemType Directory -Force "$repo\device-backup\partitions" | Out-Null
+adb pull /sdcard/origin-snap "$repo\device-backup\partitions"
+```
+Note: `dd`/shell quoting through `boomsh` has been flaky — if a command produces no output,
+verify with `adb shell ls -l /sdcard/origin-snap` rather than assuming success. Clean up
+`/sdcard/origin-snap` afterwards to free the phone's 8 GB MOT volume. Never write to any
+`/dev/block/mmcblk1p*` device — reads only.
+
+---
+
+# APPENDIX D — FILE INVENTORY & VERIFIED HASHES (SHA256)
+
+Tracked in the public repo (`.gitignore` excludes large/local artifacts):
+```
+HANDOVER.md                                     (this document)
+ORIGIN_OS_ROADMAP.md                            (design + hardware recon + phased plan)
+.gitignore
+tools/root-gb/zergRush.c                        14,820 B  original revolutionary/zergRush
+tools/root-gb/zergRush-ours.c                   16,688 B  PATCHED working source
+tools/root-gb/zergRush-gb                       20,528 B  WORKING ARM ELF (machine=40)
+tools/root-gb/exploid.c                          4,551 B  reference Gingerbreak source
+tools/root-gb/rageagainstthecage.c               3,220 B  reference source (dead end on Moto)
+tools/root-gb/aosp-include/cutils/sockets.h      2,975 B
+tools/root-gb/aosp-include/private/android_filesystem_config.h  9,622 B
+tools/root-gb/aosp-include/sys/system_properties.h                 71 B  (2-line stub)
+src/  docs/                                      empty scaffold dirs, superseded
+```
+
+| File | SHA256 (verified on original laptop) |
+|---|---|
+| `tools/root-gb/zergRush.c` | `C22F326A2025A83621E38CEB86CE29168A780B11429862A4378F86C5458A8166` |
+| `tools/root-gb/zergRush-gb` | `376CAF5BBE6563C5EF915D0428AF95D3CE1DD50E921BAE2DDA0F70C7202A8AA8` |
+| `tools/root-gb/zergRush-ours.c` | `62672512480DEA806E5FADEA2D3B2F82EBEC48981D969560517DEB1727AEFFEE` |
+| `ORIGIN_OS_ROADMAP.md` | `4C416310D876482112C6BA90BD49DB270851374C48066E41623A59FE5BB2DC95` |
+| `HANDOVER.md` | was `2D4C060B07FC2B1E17E81107F579C8D09D8D8BBBA123F355FFBD01D8845A4237` at commit `8deb326` (appendices added after; recompute after clone) |
+
+NOT in the repo (local to original laptop, must be recreated per Appendix A):
+`device-backup/MOT/` (2,362 files / 191,692,998 B — pre-reset sdcard backup),
+`device-backup/partitions/` (empty), `tools/ndk10/` (2.8 GB NDK r10e), `tools/zig-cache/`.
+
+---
+
+# APPENDIX E — TROUBLESHOOTING TABLE
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `adb.exe: no devices/emulators found` right after zergRush | exploit kills/restarts adbd by design | wait ~10 s, `adb devices -l`; power on phone if needed |
+| `[-] Not a 2.2/2.3 Android ...` | `__system_property_get` couldn't read Bionic properties | use NDK r10e Bionic build or the `/system/build.prop` fallback in `zergRush-ours.c` |
+| `[-] dlopen: No error information` | static musl binary cannot dlopen Android's Bionic libc | use `zergRush-gb` (NDK r10e Bionic), NOT `zergRush-musl` |
+| `Segmentation fault` on startup | NDK r26 API21 CRT incompatible with GB libc | NDK r10e `--sysroot=.../platforms/android-9/arch-arm` |
+| `Operation did not complete ... virus or potentially unwanted software` | Defender quarantining exploit `.o`/binary | add Defender exclusions (Appendix A step 3), set `ZIG_GLOBAL_CACHE_DIR` if using Zig |
+| `ld: ... File too large` / disk full mid-extract | C: near full (happened twice) | selective NDK extract, delete zips, keep ≥10 GB free before kernel/rootfs work |
+| `sudo: a password is required` in WSL | WSL sudo needs interactive password | don't rely on unattended WSL apt; use host tools or configure sudo non-interactively with owner approval |
+| `boomsh -c ...` returns empty | fragile quoting/volatile setuid state | run single simple `adb shell "/data/local/tmp/boomsh -c id"`; re-run exploit if needed |
+| Setup wizard hangs "Communicating with server" | 2011 Google TLS vs modern servers | unrelated to OS build; USB debugging works after bypass |
+| Windows shows a 2 GB drive E: | unrelated legacy/Nokia card on original PC | verify volume label/contents before touching any USB drive letter |
+
+---
+
+# APPENDIX F — PASTE-READY KICKOFF PROMPT (fresh agent, fresh laptop)
+
+```
+You are taking over "Origin OS on Motorola XT912", a real dual-boot Linux project.
+Start by cloning and reading the public repo:
+  git clone https://github.com/boblio-max/origin-os-xt912.git
+  cd origin-os-xt912
+  cat HANDOVER.md          # full state, hard rules, toolchain saga, command playbook
+  cat ORIGIN_OS_ROADMAP.md # hardware recon, design decisions, phased roadmap
+
+Hard rules (non-negotiable):
+- Preserve stock Android 2.3.5 at all times. Never flash, erase, unlock, format, or
+  modify /boot or /system without presenting exact commands and getting explicit owner
+  approval first.
+- Motorola's account/update servers are down; dual-boot Linux is the only path.
+- Work on a branch (agent/<task>) and submit changes as a GitHub pull request to
+  boblio-max/origin-os-xt912 (master). Never push directly to master or force-push.
+- Use the boblio-max GitHub account, never storefrontweb.
+- Verify everything with real command output. Never claim a step succeeded without evidence.
+
+First tasks, in order:
+1. Fresh-laptop setup from HANDOVER.md Appendix A (clone, platform-tools, Defender
+   exclusions, ADB check). The working ARM exploit binary tools/root-gb/zergRush-gb is
+   already in the repo — do NOT rebuild or retry the dead ends in §4.
+2. Ask the owner to connect/power on the phone, then confirm root with Appendix C.2.
+3. Read-only snapshot of stock partitions p14/p15/p20 to device-backup/partitions via
+   Appendix C.3 before ANY persistent modification.
+4. Report results and propose the next approval-gated step (persistent su install).
+Do not begin kernel or rootfs work until root + snapshot are verified.
+```
