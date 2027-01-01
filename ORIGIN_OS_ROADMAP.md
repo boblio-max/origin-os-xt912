@@ -212,16 +212,12 @@ service/shell concepts, re-implemented for framebuffer + touch.
   as a git submodule or vendored tree with its own branch.
 - Free or add disk space on C: (target ≥ 30 GB free) before any large checkout.
 
-### Phase 2 — Kernel bring-up (host builds; device tests are approval-gated)
-- Start from Motorola's published XT912 kernel sources (3.0.8 ICS tree) for board files,
-  panel timings, and TWL6030/WL1283 configuration — *or* mainline with a new
-  `omap4-droidrazr` board. Decision point after comparing Motorola-tree buildability
-  with a modern cross-gcc (the 3.0 tree will need toolchain-compat fixes).
-- Milestone: kernel builds cleanly, produces `zImage`, boots to a **serial console**
-  under QEMU's `virt`/OMAP emulation if feasible, else on-device via Phase 3 route.
-- Drivers in bring-up order: serial (UART3 debug) → framebuffer console (DSS) →
-  eMMC/MMC → USB gadget (getShell/serial over USB) → touchscreen → TWL6030 charging →
-  WL1283 Wi-Fi (blob extraction from the Phase 0 firmware snapshot).
+### Phase 2 — Low-level Rust layer + Debian armhf rootfs (host builds; device tests approval-gated)
+- Rust `no_std` ARMv7 syscall + 2nd-init tooling in `rust/` (kernel-adjacent, not Origin).
+- Stage a minimal Debian armhf rootfs image on `emstorage` (p25) with kernel 2.6.35.7
+  compatible modules/firmware from the stock snapshots; no custom kernel required for v1.
+- Optional later: a host-built Origin kernel (`zImage`) from Motorola's 3.0.8 ICS tree
+  or mainline `omap4-droidrazr`, used only if stock-kernel driver gaps demand it.
 
 ### Phase 3 — First boot on device (⚠ approval-gated, destructive-capable)
 - Preferred route: **Safestrap-style 2nd-init + kexec from rooted stock kernel** —
@@ -288,24 +284,34 @@ The phone is **not** formatted and stock firmware is **not** overwritten. Origin
 runs as the second system, exactly the model Safestrap proved on this hardware in 2012:
 
 ```
-Power on → stock signed boot.img / stock kernel (untouched, verified by bootloader)
-  → hijacked init (2nd-init, from a root shell on stock)
-      ├─ Stock slot:   normal Android boot (default fallback)
-      └─ Origin slot:  kexec → Origin Linux kernel → Origin init → Origin Shell/UI
-                       (kernel + initramfs + rootfs stored as files/data partition)
+Power on → stock signed boot.img / stock 2.6.35.7 kernel (untouched, verified by bootloader)
+  → stock /init from initramfs (untouched on disk)
+  → [when Origin boot is selected] Rust 2nd-init hijack from a root shell on stock:
+       remount rootfs rw IN RAM ONLY, write our /init payload, ptrace PID 1 → execve("/init")
+       → Origin /init (PID 1) mounts Debian armhf rootfs via loop from emstorage
+         and switch_root → Origin init / HAL / Shell / UI
+  → reboot restores stock Android completely (stock /init reloads from signed boot.img)
 ```
 
 - **Why this is the only shape that works here:** the bootloader verifies Motorola's
   signature on `boot.img`; a replaced/formatted boot partition will simply refuse to
-  boot. 2nd-init runs from rooted stock and `kexec`s our unsigned kernel in RAM —
-  nothing on the protected partitions changes, and a failed Origin boot is recovered
-  by rebooting into stock.
-- **Boot selection:** a hijack script checks a flag/volume key early; default = stock
-  with a short timeout window to choose Origin. (Safestrap used an on-screen boot
-  menu; ours can start simpler — a flag file set from the Origin Shell or via ADB.)
-- **Storage:** Origin slot lives in its own directory/partition area on internal
-  storage (kernel+initramfs+rootfs as files, a few hundred MB for v1). Stock
-  `/system` and `/data` are never written by the Origin side.
+  boot. Verified live on 2026-12-31: stock kernel returns **ENOSYS for `kexec_load`
+  (ARM syscall 347)**, so a kexec-based second kernel is NOT available. Instead,
+  `rootfs /` can be remounted `rw` in RAM, `/init` is replaceable in RAM only, and
+  ptrace attach + execve hijack of PID 1 works (`execve` stub confirmed at `0x81a0`).
+  No protected partition is written, and a failed Origin boot recovers by rebooting
+  into stock. A custom Origin kernel remains optional future work; v1 runs Debian
+  armhf userspace on the stock kernel (hard-float armhf Rust binary verified running).
+- **Language boundary:** Rust owns the kernel-adjacent / low-level layer (`rust/`
+  workspace: no_std ARMv7 syscalls, ptrace 2nd-init, future init/HAL/framebuffer).
+  Origin is a userspace scripting/runtime layer inside the booted system — NOT at
+  kernel level.
+- **Boot selection:** a flag file is checked by the root-triggered hijack; default =
+  stock with a short timeout window to choose Origin. (Safestrap used an on-screen
+  boot menu; ours starts with a flag file set from the Origin Shell or via ADB.)
+- **Storage:** Origin rootfs is a disk image file on `emstorage` (p25, 8 GB) attached
+  through `/dev/loop*` (confirmed present). Stock `/system` and `/data` are never
+  written by the Origin side.
 - **Prerequisite (unchanged):** root on the *current* stock build. The phone was
   factory-reset via recovery on 2026-12-29 (lock screen cleared; MOT-volume contents
   backed up host-side to `device-backup/MOT`, 2,362 files / 192 MB). Exact Android/

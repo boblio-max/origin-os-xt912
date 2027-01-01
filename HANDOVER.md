@@ -515,3 +515,61 @@ Do not begin kernel or rootfs work until root + snapshot are verified.
   Stored locally at device-backup/partitions/ (gitignored). Temp image copies removed from /data/local/tmp.
 - Next (approval-gated): install persistent su/busybox/Superuser to /system/xbin after owner confirms; then kernel + Debian armhf dual-boot rootfs.
 
+---
+
+## 10. VERIFIED PERSISTENT ROOT + RUST LOW-LEVEL LAYER (2026-12-31)
+
+### 10.1 Persistent root (owner-approved: "go for it"; only approved /system change)
+Stock `/system/xbin` was empty of `su`. Installed Gingerbread-era armhf binaries from
+`n00bware/android_apps_BreadBreaker` (`tools/su/`, gitignored):
+- `su` 26,264 B, ELF machine=40, SHA256 `5db38527e026464f1e7c529a9507ac9f313e84252c73fbe3a53e24859d188801`
+- `busybox` 1,867,568 B, BusyBox v1.17.1, SHA256 `7c88dcbc170c966c8fa763c8996ad3e6f92316794f2e260454c3cec517482922`
+- `Superuser.apk` 196,521 B (valid zip)
+
+Exact device sequence executed:
+```
+adb push tools/su/su /data/local/tmp/su
+adb push tools/su/busybox /data/local/tmp/busybox
+adb push tools/su/Superuser.apk /data/local/tmp/Superuser.apk
+adb shell "/data/local/tmp/s2 -c 'mount -o remount,rw /dev/block/system /system'"
+adb shell "/data/local/tmp/s2 -c 'cp /data/local/tmp/su /system/xbin/su; cp /data/local/tmp/busybox /system/xbin/busybox; cp /data/local/tmp/Superuser.apk /system/app/Superuser.apk; chmod 04755 /system/xbin/su; chmod 0755 /system/xbin/busybox; chmod 0644 /system/app/Superuser.apk'"
+adb shell "/system/xbin/busybox --install -s /system/xbin"
+adb shell "su -c 'mount -o remount,ro /dev/block/system /system; rm /data/local/tmp/su /data/local/tmp/busybox /data/local/tmp/Superuser.apk'"
+```
+Verified: `adb shell su -c id` → `uid=0(root) gid=0(root)`; `/system` remounted `ro`;
+stock p14/p15 SHA256 unchanged (on-device `busybox sha256sum` matched snapshots).
+Note: Android toolbox `mount` needs `mount -o remount,rw /dev/block/system /system`.
+
+### 10.2 Language boundary (owner instruction: "install rust on the kernel, not origin")
+Rust is the low-level / kernel-adjacent layer; Origin stays a userspace language/runtime
+inside the booted OS. Rust toolchain on host: rustc 1.93.0; targets installed
+`armv7-linux-androideabi`, `armv7-unknown-linux-musleabihf`,
+`armv7-unknown-linux-gnueabihf`. Cross-link via `rust/link-arm.bat` →
+`rust/link-arm.py` → Zig `zig cc` (0.17.1, `%TEMP%\zig\...`), with `XT912_RUST_TARGET`
+env var to select target and `ZIG_EXE` override if Zig lives elsewhere. The linker path
+in `rust/.cargo/config.toml` is relative (`link-arm.bat`), so no fresh-laptop edit needed.
+Build command:
+```
+cd rust
+$env:XT912_RUST_TARGET="armv7-linux-androideabi"
+cargo build --release --target armv7-linux-androideabi
+```
+
+### 10.3 Verified low-level facts on stock 2.6.35.7-ge88eaad
+Built and ran two `no_std` ARMv7 Rust binaries on the phone (`rust/` workspace):
+- `xt912-probe` (19,940 B androideabi; 8,212 B musleabihf) — raw ARM EABI syscalls,
+  no libc. Confirmed: `Hardware: mapphone_CDMA`, VFPv3/NEON, `kexec_load` (ARM
+  syscall 347) = **ENOSYS (stock kernel has NO kexec)**; a **hard-float armhf
+  (musleabihf) static binary runs natively on the stock kernel**, proving Debian
+  armhf userspace viability without a custom kernel.
+- `xt912-hijack` (23,384 B androideabi) — ptrace PID 1 2nd-init probe. Confirmed:
+  `/proc/1/maps` `/init` base `0x8000`, size `0x16000`; execve stub at `0x81a0`;
+  `PTRACE_ATTACH` succeeds, PID 1 enters `t (tracing stop)`, `/proc/1/status`
+  polling works (wait4 on PID 1 returns ECHILD on this kernel); ARM ptrace quirk:
+  `PTRACE_PEEKDATA` writes the word to the `data` pointer and returns 0.
+  Dry-run detaches PID 1 unchanged; `OK: 2nd-init viable`.
+- `rootfs /` remount `rw` → `ro` succeeded in RAM with `mount -o remount,rw rootfs /`
+  (no disk write). `/dev/loop0`..`loop7` exist. Therefore 2nd-init can replace `/init`
+  in RAM only and `switch_root` into a Debian armhf loop image on `emstorage` (p25);
+  reboot restores stock Android completely. Roadmap §6a updated accordingly.
+

@@ -1,0 +1,14 @@
+# Rust low-level (kernel/userspace foundation) cross-link setup for XT912 ARMv7.
+# Uses rust-lld from the installed Rust toolchain; no external ARM linker needed.
+
+[target.armv7-linux-androideabi]
+linker = "link-arm.bat"
+rustflags = ["-C", "force-frame-pointers=no"]
+
+[target.armv7-unknown-linux-musleabihf]
+linker = "link-arm.bat"
+rustflags = ["-C", "force-frame-pointers=no"]
+
+[target.armv7-unknown-linux-gnueabihf]
+linker = "link-arm.bat"
+rustflags = ["-C", "force-frame-pointers=no"]
