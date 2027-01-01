@@ -502,3 +502,16 @@ First tasks, in order:
 4. Report results and propose the next approval-gated step (persistent su install).
 Do not begin kernel or rootfs work until root + snapshot are verified.
 ```
+
+## 9. VERIFIED LIVE SESSION (2026-12-31, phone reconnected)
+
+- Device: 0A3BEB721801D00A (ADB authorized). Fingerprint confirmed: verizon/spyder_vzw/cdma_spyder:2.3.5/6.5.1-73_DHD-11_M1-2/111130:user/release-keys. Battery 50%.
+- Root re-confirmed. Existing /data/local/tmp/boomsh could not be reused (Cannot copy boomsh busy/Permission denied due to leftover files). Re-ran exploit as renamed payload /data/local/tmp/zr2 built from zergRush-ours.c with sh/bsh/crashlog renamed to s2/b2/cl2 to avoid name conflicts. Exploit printed 'Rush did it !' / 'Killing ADB and restarting as root... enjoy!'; after ADB restart: /data/local/tmp/s2 -c id => uid=0(root) gid=0(root), and adb shell id also uid=0(root) (adbd restarted as root by exploit). Root is runtime/volatile until persistent su is installed (approval-gated, section 5.3).
+- Read-only stock partition snapshots pulled (no writes to block devices):
+  - boot.img (p14, 8,388,608 B) SHA256 AAD876CBFCD151D0B18D4E9FC00471AF9B5CC180F51E5F1AA4ABA4905F2DFEF8
+  - recovery.img (p15, 9,437,184 B) SHA256 0CFB9CCB4550EBC302E673F13771CE2737E9679EBECFC37451BD65CB9AF2204A
+  - cdrom.img (p16, 222,298,112 B) SHA256 AB8E19834D17D77B01B8DA0E7937CD716823C833ED22C7AB77E171DC11345EFB
+  - system.img (p20, 671,088,640 B) SHA256 3A717BDAA6136C5CF0AC07601B710FB4207BA9639CE2849035ED6241702280FC
+  Stored locally at device-backup/partitions/ (gitignored). Temp image copies removed from /data/local/tmp.
+- Next (approval-gated): install persistent su/busybox/Superuser to /system/xbin after owner confirms; then kernel + Debian armhf dual-boot rootfs.
+
