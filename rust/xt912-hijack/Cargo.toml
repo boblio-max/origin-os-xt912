@@ -1,0 +1,9 @@
+[package]
+name = "xt912-hijack"
+version = "0.1.0"
+edition = "2021"
+description = "no_std ARMv7 ptrace 2nd-init hijack for Origin OS on Motorola XT912"
+
+[[bin]]
+name = "xt912-hijack"
+path = "src/main.rs"

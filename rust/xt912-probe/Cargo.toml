@@ -1,0 +1,9 @@
+[package]
+name = "xt912-probe"
+version = "0.1.0"
+edition = "2021"
+description = "no_std ARMv7 Linux syscall probe for Origin OS on Motorola XT912"
+
+[[bin]]
+name = "xt912-probe"
+path = "src/main.rs"
